@@ -100,11 +100,19 @@ button.sm{padding:4px 10px;font-size:13px}
 </style>
 </head>
 <body>
+<style>
+.login{max-width:420px;margin:24px auto 0;width:100%}
+.login input[type=text]{width:100%}
+.login label{width:100%}
+.net{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.net i{width:8px;height:8px;border-radius:50%;background:var(--gold);display:inline-block}
+.net.on i{background:#4cc38a}
+</style>
 <header><div class="wrap">
   <div><div class="eyebrow">Royal Waterloo · Seniors · Le Lion</div><h1>Éclectique d'hiver 2026-2027</h1></div>
   <div class="meta"><span id="hdr-name"></span><br><span id="hdr-count"></span></div>
 </div></header>
-<nav><div class="wrap">
+<nav id="nav" hidden><div class="wrap">
   <a href="#eclectique" data-v="eclectique">Mon éclectique</a>
   <a href="#encoder" data-v="encoder">Encoder une carte</a>
   <a href="#historique" data-v="historique">Historique</a>
@@ -112,32 +120,107 @@ button.sm{padding:4px 10px;font-size:13px}
 </div></nav>
 
 <main><div class="wrap">
+  <section id="v-login" hidden></section>
   <section id="v-eclectique" hidden></section>
   <section id="v-encoder" hidden></section>
   <section id="v-historique" hidden></section>
   <section id="v-reglages" hidden></section>
 </div></main>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
+/* ===== À COMPLÉTER : configuration du projet Firebase (Console Firebase > Paramètres du projet > Vos applications) ===== */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDa_8ZUT1BbG6I6CVrSvwIS9Bt12MAstrI",
+  authDomain: "eclectique-rwgc.firebaseapp.com",
+  databaseURL: "https://eclectique-rwgc-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "eclectique-rwgc",
+  storageBucket: "eclectique-rwgc.firebasestorage.app",
+  messagingSenderId: "929084277656",
+  appId: "1:929084277656:web:f657e7b50e7c90640ae1ed"
+};
+/* ========================================================================================================================= */
+
+const SAISON='eclectique2627';
 const PAR=[5,4,3,4,3,4,4,4,5,4,3,4,4,3,5,4,4,5];
-const K='eclectique-lion-2026-27-v2';
-const uid=()=>Math.random().toString(36).slice(2,10);
+const SK='eclectique-session-v3', CK='eclectique-cache-v3-', OLD='eclectique-lion-2026-27-v2';
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}},del(k){try{localStorage.removeItem(k);}catch(e){}}};
+const normName=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z]+/g,' ').trim();
+const normFed=s=>String(s||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
 
-function seed(){return {player:{name:'Emily Berlier',hcp:10},rounds:[
-  {id:'r_seed',date:'2026-11-03',scores:[6,5,4,4,3,5,5,5,5,4,4,3,5,5,7,6,5,null]}]};}
-function load(){try{const s=localStorage.getItem(K);if(s){const d=JSON.parse(s);if(d&&d.player&&d.rounds)return d;}}catch(e){}return seed();}
-let D=load();
-function save(){try{localStorage.setItem(K,JSON.stringify(D));}catch(e){}}
+/* ----- État ----- */
+let S=ls.get(SK);                 // session {fed,name}
+let D={player:{name:'',hcp:null},rounds:[]};
+/* ----- Firebase ----- */
+let db=null, ref=null, online=false, fbOk=!/COLLER_ICI/.test(JSON.stringify(FIREBASE_CONFIG));
+if(fbOk){try{firebase.initializeApp(FIREBASE_CONFIG);db=firebase.database();
+  db.ref('.info/connected').on('value',s=>{online=!!s.val();setTimeout(hdr,0);});}catch(e){fbOk=false;console.error(e);}}
 
+const enc=a=>a.map(v=>v==null?0:v);          // Firebase supprime les null des tableaux
+const dec=a=>PAR.map((_,i)=>a&&a[i]?a[i]:null);
+function fromRemote(v){
+  const rs=v&&v.rounds?Object.entries(v.rounds).map(([id,r])=>({id,date:r.date,scores:dec(r.scores)})):[];
+  return {player:{name:(v&&v.name)||S.name,hcp:v&&v.hcp!=null?v.hcp:null},rounds:rs};
+}
+function cache(){if(S)ls.set(CK+S.fed,D);}
+function writeRound(r){cache();if(ref)ref.child('rounds/'+r.id).set({date:r.date,scores:enc(r.scores)});}
+function removeRound(id){cache();if(ref)ref.child('rounds/'+id).remove();}
+function writePlayer(){cache();if(ref)ref.update({name:D.player.name,hcp:D.player.hcp});}
+
+function attach(){
+  D=ls.get(CK+S.fed)||{player:{name:S.name,hcp:null},rounds:[]};
+  if(!db)return;
+  ref=db.ref(SAISON+'/joueurs/'+S.fed);
+  ref.on('value',snap=>{D=fromRemote(snap.val());cache();if(cur()!=='encoder')render();else hdr();});
+}
+
+/* ----- Connexion ----- */
+function vLogin(){
+  if(!fbOk)return `<div class="panel login"><h2>Configuration manquante</h2><p class="lead">La connexion à la base Firebase n'est pas encore configurée dans ce fichier.</p></div>`;
+  return `<div class="panel login"><h2>Connexion</h2><p class="lead" style="margin:0">Indiquez votre nom et votre numéro fédéral. La première fois, votre éclectique est créé automatiquement.</p>
+  <label for="l-name">Nom<input type="text" id="l-name" autocomplete="name" placeholder="Prénom Nom"></label>
+  <label for="l-fed">N° fédéral<input type="text" id="l-fed" inputmode="numeric" autocomplete="off" placeholder="ex. 123456"></label>
+  <button id="l-go">Se connecter</button><div class="msg" id="l-msg"></div></div>`;
+}
+function bindLogin(){
+  const g=id=>document.getElementById(id);if(!g('l-go'))return;
+  const go=async()=>{
+    const m=g('l-msg'),err=t=>{m.className='msg err';m.textContent=t;g('l-go').disabled=false;};
+    const name=g('l-name').value.trim().replace(/\s+/g,' '),fed=normFed(g('l-fed').value);
+    if(!name)return err('Indiquez votre nom.');
+    if(fed.length<3)return err('Indiquez votre numéro fédéral.');
+    g('l-go').disabled=true;m.className='msg';m.textContent='Connexion…';
+    try{
+      const r=db.ref(SAISON+'/joueurs/'+fed);
+      const snap=await Promise.race([r.get(),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),10000))]);
+      const v=snap.val();
+      if(v&&normName(v.name)!==normName(name))return err('Ce numéro fédéral est enregistré sous un autre nom. Vérifiez l\'orthographe de votre nom ou votre numéro.');
+      if(!v)await r.set({name,hcp:null,created:new Date().toISOString()});
+      S={fed,name:v?v.name:name};ls.set(SK,S);
+      /* Reprise des cartes encodées dans l'ancienne version (sans connexion) */
+      const old=ls.get(OLD);
+      if(old&&old.rounds&&old.rounds.length&&!(v&&v.rounds)&&(!old.player.name||normName(old.player.name)===normName(name))){
+        const up={};old.rounds.forEach(x=>up['rounds/'+x.id]={date:x.date,scores:enc(x.scores)});
+        if(old.player.hcp!=null)up.hcp=old.player.hcp;
+        await r.update(up);ls.del(OLD);
+      }
+      attach();location.hash='eclectique';render();
+    }catch(e){err(e.message==='timeout'?'Pas de connexion internet. Réessayez quand vous avez du réseau.':'Connexion impossible ('+e.message+').');}
+  };
+  g('l-go').onclick=go;g('l-fed').onkeydown=e=>{if(e.key==='Enter')go();};
+}
+function logout(){if(ref)ref.off();ref=null;S=null;ls.del(SK);D={player:{name:'',hcp:null},rounds:[]};F=null;location.hash='';render();}
+
+/* ----- Calculs ----- */
 const fmtDate=s=>{const [y,m,d]=s.split('-');return `${d}/${m}/${y.slice(2)}`;};
 const fmtDiff=n=>n===0?'PAR':(n>0?'+'+n:'−'+Math.abs(n));
 function cls(v,par){if(v==null)return 'none';const d=v-par;return d<=-2?'eagle':d===-1?'birdie':d===0?'par':d===1?'bogey':'dbl';}
 function sc(v,i,extra=''){return `<span class="sc ${cls(v,PAR[i])} ${extra}">${v==null?'·':v}</span>`;}
 function sum(a,from,to){let t=0,n=0;for(let i=from;i<to;i++)if(a[i]!=null){t+=a[i];n++;}return n?t:'–';}
 const sorted=()=>[...D.rounds].sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
-
-/* Calcul : meilleur score par trou, trous améliorés par carte, état de l'éclectique après chaque carte */
 function eclectic(){
   const rs=sorted(),best=Array(18).fill(null),src=Array(18).fill(null),improved={},after={};
   rs.forEach(r=>{improved[r.id]=new Set();r.scores.forEach((v,i)=>{if(v!=null&&(best[i]==null||v<best[i])){best[i]=v;src[i]=r;improved[r.id].add(i);}});after[r.id]=stats(best);});
@@ -145,7 +228,7 @@ function eclectic(){
 }
 function stats(best){let total=0,parC=0,cov=0;best.forEach((v,i)=>{if(v!=null){total+=v;parC+=PAR[i];cov++;}});return {total,diff:total-parC,cov};}
 
-/* ---------- Mon éclectique ---------- */
+/* ----- Mon éclectique ----- */
 function nine(e,from){
   const idx=[...Array(9)].map((_,k)=>from+k),parT=idx.reduce((t,i)=>t+PAR[i],0);
   return `<table class="card9"><thead><tr><th>Trou</th>${idx.map(i=>`<th>${i+1}</th>`).join('')}<th>${from?'Ret':'All'}</th></tr></thead><tbody>
@@ -165,28 +248,23 @@ function vEclectique(){
   h+=`<div><h2>Progression</h2></div><div class="panel"><div class="scroll"><table><thead><tr><th class="l">Partie</th><th>Score du jour</th><th>Trous améliorés</th><th>Éclectique après</th><th>Vs par</th></tr></thead><tbody>`;
   e.rounds.forEach((r,k)=>{const t=r.scores.reduce((a,v)=>a+(v||0),0),n=r.scores.filter(v=>v!=null).length,a=e.after[r.id];
     h+=`<tr><td class="l"><strong>${k+1}</strong> · ${fmtDate(r.date)}</td><td>${t} <span class="small">(${n} tr.)</span></td><td>${e.improved[r.id].size}</td><td class="big">${a.total}</td><td class="diff">${fmtDiff(a.diff)}</td></tr>`;});
-  h+=`</tbody></table></div></div>`;
-  return h;
+  return h+`</tbody></table></div></div>`;
 }
 
-/* ---------- Encoder ---------- */
+/* ----- Encoder ----- */
 let F=null;
-function resetForm(){
-  const rs=sorted(),last=rs[rs.length-1];
-  F={editId:null,date:new Date().toISOString().slice(0,10),closed:PAR.map((_,i)=>last?last.scores[i]==null:false),vals:{}};
-}
+function resetForm(){const rs=sorted(),last=rs[rs.length-1];
+  F={editId:null,date:(d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10))(new Date()),closed:PAR.map((_,i)=>last?last.scores[i]==null:false),vals:{}};}
 function vEncoder(){
   if(!F)resetForm();
-  const ed=F.editId?D.rounds.find(r=>r.id===F.editId):null;
+  const ed=F.editId?D.rounds.find(r=>r.id===F.editId):null,best=eclectic().best;
   let h=`<div><h2>${ed?'Modifier la carte du '+fmtDate(ed.date):'Encoder une carte'}</h2>
   <p class="lead">Recopiez votre carte trou par trou. Laissez vide un trou non joué, ou cochez « Fermé » (travaux, gel…). La touche Entrée passe au trou suivant.</p></div>
   <div class="panel"><div class="row"><label for="f-date">Date de la partie<input type="date" id="f-date" value="${esc(F.date)}"></label></div>
   <div class="scroll"><table><thead><tr><th>Trou</th><th>Par</th><th>Score</th><th>Meilleur actuel</th><th>Fermé</th></tr></thead><tbody>`;
-  const best=eclectic().best;
   for(let i=0;i<18;i++){
-    const v=F.vals[i]??'';
     h+=`<tr class="${F.closed[i]?'closed':''}"><td class="tot">${i+1}</td><td>${PAR[i]}</td>
-    <td><input class="si" type="number" inputmode="numeric" min="1" max="15" id="s-${i}" data-k="${i}" value="${v}" ${F.closed[i]?'disabled':''}></td>
+    <td><input class="si" type="number" inputmode="numeric" min="1" max="15" id="s-${i}" data-k="${i}" value="${F.vals[i]??''}" ${F.closed[i]?'disabled':''}></td>
     <td>${ed?'<span class="small">–</span>':sc(best[i],i)}</td>
     <td><input type="checkbox" id="cl-${i}" data-cl="${i}" ${F.closed[i]?'checked':''} aria-label="Trou ${i+1} fermé"></td></tr>`;
     if(i===8)h+=`<tr class="parrow"><td>Aller</td><td>36</td><td class="tot" id="t-0"></td><td></td><td></td></tr>`;
@@ -196,10 +274,8 @@ function vEncoder(){
   <div class="row"><button id="f-save">${ed?'Enregistrer les modifications':'Enregistrer la carte'}</button>${ed?'<button class="ghost" id="f-cancel">Annuler</button>':''}</div><div class="msg" id="f-msg"></div></div>`;
   return h;
 }
-function totals(){
-  const a=PAR.map((_,i)=>{const v=parseInt(F.vals[i]);return F.closed[i]||isNaN(v)?null:v;});
-  [[0,9],[9,18],[0,18]].forEach(([f,t],j)=>{const el=document.getElementById('t-'+j);if(el)el.textContent=sum(a,f,t);});
-}
+function totals(){const a=PAR.map((_,i)=>{const v=parseInt(F.vals[i]);return F.closed[i]||isNaN(v)?null:v;});
+  [[0,9],[9,18],[0,18]].forEach(([f,t],j)=>{const el=document.getElementById('t-'+j);if(el)el.textContent=sum(a,f,t);});}
 function bindEncoder(){
   const g=id=>document.getElementById(id);
   g('f-date').onchange=e=>F.date=e.target.value;
@@ -214,27 +290,21 @@ function saveForm(){
   const msg=document.getElementById('f-msg'),err=t=>{msg.className='msg err';msg.textContent=t;};
   if(!F.date)return err('Indiquez la date de la partie.');
   const scores=[];
-  for(let i=0;i<18;i++){
-    const raw=F.vals[i];
+  for(let i=0;i<18;i++){const raw=F.vals[i];
     if(F.closed[i]||raw===undefined||raw===''){scores.push(null);continue;}
-    const v=Number(raw);
-    if(!Number.isInteger(v)||v<1||v>15)return err(`Trou ${i+1} : score invalide (entre 1 et 15).`);
-    scores.push(v);
-  }
+    const v=Number(raw);if(!Number.isInteger(v)||v<1||v>15)return err(`Trou ${i+1} : score invalide (entre 1 et 15).`);scores.push(v);}
   if(scores.every(v=>v==null))return err('Aucun score encodé.');
-  let note;
-  if(F.editId){const r=D.rounds.find(r=>r.id===F.editId);r.date=F.date;r.scores=scores;note='Carte modifiée.';}
-  else{
-    const b=eclectic().best,n=scores.filter((v,i)=>v!=null&&(b[i]==null||v<b[i])).length;
-    D.rounds.push({id:uid(),date:F.date,scores});
-    const e=eclectic();
-    note=`Carte enregistrée : ${n} trou${n>1?'s':''} amélioré${n>1?'s':''}. Éclectique : ${e.total} (${fmtDiff(e.diff)}).`;
-  }
-  save();resetForm();render();
+  let note,r;
+  if(F.editId){r=D.rounds.find(x=>x.id===F.editId);r.date=F.date;r.scores=scores;note='Carte modifiée.';}
+  else{const b=eclectic().best,n=scores.filter((v,i)=>v!=null&&(b[i]==null||v<b[i])).length;
+    r={id:uid(),date:F.date,scores};D.rounds.push(r);const e=eclectic();
+    note=`Carte enregistrée : ${n} trou${n>1?'s':''} amélioré${n>1?'s':''}. Éclectique : ${e.total} (${fmtDiff(e.diff)}).`;}
+  if(!online)note+=' Hors ligne : elle sera envoyée dès le retour du réseau (gardez l\'appli ouverte).';
+  writeRound(r);resetForm();render();
   const m=document.getElementById('f-msg');m.className='msg ok';m.textContent=note;
 }
 
-/* ---------- Historique ---------- */
+/* ----- Historique ----- */
 const armed=new Set();
 function vHistorique(){
   const e=eclectic();
@@ -244,7 +314,7 @@ function vHistorique(){
     const k=e.rounds.indexOf(r)+1,t=r.scores.reduce((a,v)=>a+(v||0),0),n=r.scores.filter(v=>v!=null).length,s=e.improved[r.id];
     h+=`<div class="panel"><div class="hist-r" style="border-top:0;padding-top:0"><div><h3>Partie ${k} · ${fmtDate(r.date)}</h3><div class="small">${t} en ${n} trous · ${s.size} amélioré${s.size>1?'s':''}</div></div>
     <div class="hist-acts"><button class="ghost sm" data-edit="${r.id}">Modifier</button><button class="danger sm ${armed.has(r.id)?'arm':''}" data-del="${r.id}">${armed.has(r.id)?'Confirmer':'Supprimer'}</button></div></div>
-    <div class="hist-r" style="border-top:0;padding-top:0;grid-template-columns:1fr"><div class="mini">${r.scores.map((v,i)=>sc(v,i,s.has(i)?'new':'')).join('')}</div></div></div>`;
+    <div class="mini" style="display:flex;flex-wrap:wrap;gap:2px">${r.scores.map((v,i)=>sc(v,i,s.has(i)?'new':'')).join('')}</div></div>`;
   });
   return h;
 }
@@ -252,47 +322,46 @@ function bindHistorique(){
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>{const r=D.rounds.find(x=>x.id===b.dataset.edit);
     F={editId:r.id,date:r.date,closed:r.scores.map(v=>v==null),vals:{}};r.scores.forEach((v,i)=>{if(v!=null)F.vals[i]=String(v);});location.hash='encoder';});
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{const id=b.dataset.del;
-    if(armed.has(id)){D.rounds=D.rounds.filter(r=>r.id!==id);armed.delete(id);save();render();}
+    if(armed.has(id)){D.rounds=D.rounds.filter(r=>r.id!==id);armed.delete(id);removeRound(id);render();}
     else{armed.add(id);render();setTimeout(()=>{if(armed.delete(id))render();},4000);}});
 }
 
-/* ---------- Réglages ---------- */
+/* ----- Réglages ----- */
 function vReglages(){
-  return `<div><h2>Joueur</h2></div><div class="panel"><div class="row">
-  <label for="p-name">Nom<input type="text" id="p-name" value="${esc(D.player.name)}"></label>
-  <label for="p-hcp">Hcp<input type="number" step="0.1" id="p-hcp" style="width:90px" value="${D.player.hcp??''}"></label>
+  return `<div><h2>Mon compte</h2></div><div class="panel">
+  <div class="small">Nom : <strong>${esc(D.player.name)}</strong> · N° fédéral : <strong>${esc(S.fed)}</strong></div>
+  <div class="row"><label for="p-hcp">Hcp<input type="number" step="0.1" id="p-hcp" style="width:90px" value="${D.player.hcp??''}"></label>
   <button id="p-save">Enregistrer</button></div><div class="msg" id="p-msg"></div></div>
-  <div><h2>Sauvegarde</h2><p class="lead">Les données restent dans ce navigateur. Copiez la sauvegarde régulièrement (dans un mail ou un fichier texte) pour ne rien perdre ou pour passer sur un autre appareil.</p></div>
-  <div class="panel"><textarea id="exp" readonly>${esc(JSON.stringify(D))}</textarea><div class="row"><button class="ghost" id="exp-copy">Copier la sauvegarde</button></div>
-  <label for="imp">Restaurer : collez une sauvegarde ou choisissez un fichier<textarea id="imp"></textarea></label>
-  <div class="row"><input type="file" id="imp-file" accept=".json,.txt,application/json,text/plain"><button id="imp-go">Restaurer (remplace tout)</button></div><div class="msg" id="d-msg"></div></div>`;
+  <div><h2>Autres appareils</h2><p class="lead">Sur votre PC ou un autre téléphone, connectez-vous avec le même nom et le même numéro fédéral : vous retrouvez vos cartes.</p></div>
+  <div class="panel"><div class="row"><button class="danger" id="lo">Se déconnecter de cet appareil</button></div></div>`;
 }
 function bindReglages(){
   const g=id=>document.getElementById(id);
-  g('p-save').onclick=()=>{const n=g('p-name').value.trim();if(!n){g('p-msg').className='msg err';g('p-msg').textContent='Indiquez un nom.';return;}
-    const v=parseFloat(g('p-hcp').value);D.player={name:n,hcp:isNaN(v)?null:v};save();render();const m=document.getElementById('p-msg');m.className='msg ok';m.textContent='Joueur enregistré.';};
-  g('exp-copy').onclick=()=>{const t=g('exp');navigator.clipboard.writeText(t.value).then(()=>{g('d-msg').className='msg ok';g('d-msg').textContent='Sauvegarde copiée.';})
-    .catch(()=>{t.focus();t.select();g('d-msg').className='msg';g('d-msg').textContent='Texte sélectionné : faites Ctrl+C.';});};
-  g('imp-file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>g('imp').value=r.result;r.readAsText(f);};
-  g('imp-go').onclick=()=>{try{const d=JSON.parse(g('imp').value);if(!d.player||!d.rounds)throw 0;D=d;save();F=null;render();
-    const m=document.getElementById('d-msg');m.className='msg ok';m.textContent=`Restauré : ${D.rounds.length} cartes.`;}
-    catch(e){g('d-msg').className='msg err';g('d-msg').textContent='Sauvegarde illisible. Collez le texte complet copié depuis « Copier la sauvegarde ».';}};
+  g('p-save').onclick=()=>{const v=parseFloat(g('p-hcp').value);D.player.hcp=isNaN(v)?null:v;writePlayer();const m=g('p-msg');m.className='msg ok';m.textContent='Hcp enregistré.';hdr();};
+  g('lo').onclick=logout;
 }
 
-/* ---------- Routage ---------- */
+/* ----- Routage ----- */
 const VIEWS={eclectique:[vEclectique],encoder:[vEncoder,bindEncoder],historique:[vHistorique,bindHistorique],reglages:[vReglages,bindReglages]};
-function render(){
-  const v=VIEWS[location.hash.slice(1)]?location.hash.slice(1):'eclectique';
-  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
-  Object.keys(VIEWS).forEach(k=>{const s=document.getElementById('v-'+k);s.hidden=k!==v;if(k!==v)s.innerHTML='';});
-  document.getElementById('v-'+v).innerHTML=VIEWS[v][0]();if(VIEWS[v][1])VIEWS[v][1]();
+const cur=()=>!S?'login':(VIEWS[location.hash.slice(1)]?location.hash.slice(1):'eclectique');
+function hdr(){
   const n=D.rounds.length;
-  document.getElementById('hdr-name').textContent=D.player.name+(D.player.hcp!=null?' · hcp '+D.player.hcp:'');
-  document.getElementById('hdr-count').textContent=`${n} partie${n>1?'s':''} jouée${n>1?'s':''}`;
+  document.getElementById('hdr-name').textContent=S?(D.player.name||S.name)+(D.player.hcp!=null?' · hcp '+D.player.hcp:''):'';
+  document.getElementById('hdr-count').innerHTML=S?`${n} partie${n>1?'s':''} · <span class="net ${online?'on':''}"><i></i>${online?'en ligne':'hors ligne'}</span>`:'';
+}
+function render(){
+  const v=cur();
+  document.getElementById('nav').hidden=!S;
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',a.dataset.v===v));
+  ['login',...Object.keys(VIEWS)].forEach(k=>{const s=document.getElementById('v-'+k);s.hidden=k!==v;if(k!==v)s.innerHTML='';});
+  const s=document.getElementById('v-'+v);
+  if(v==='login'){s.innerHTML=vLogin();bindLogin();}
+  else{s.innerHTML=VIEWS[v][0]();if(VIEWS[v][1])VIEWS[v][1]();}
+  hdr();
 }
 window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render();});
+if(S)attach();
 render();
 </script>
-
 </body>
 </html>
