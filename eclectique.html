@@ -104,6 +104,12 @@ button.sm{padding:4px 10px;font-size:13px}
 .login{max-width:420px;margin:24px auto 0;width:100%}
 .login input[type=text]{width:100%}
 .login label{width:100%}
+.imp{display:inline-flex;flex-direction:column;align-items:center;gap:2px;min-width:40px}
+.imp .d{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.imp.old .sc{opacity:.6}
+.imp.old .d{text-decoration:line-through}
+.hist-cells{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:flex-start}
+td.cur{border-right:2px solid var(--line);padding-right:10px}
 .net{display:inline-flex;align-items:center;gap:6px;font-size:13px}
 .net i{width:8px;height:8px;border-radius:50%;background:var(--gold);display:inline-block}
 .net.on i{background:#4cc38a}
@@ -115,6 +121,7 @@ button.sm{padding:4px 10px;font-size:13px}
 <nav id="nav" hidden><div class="wrap">
   <a href="#eclectique" data-v="eclectique">Mon éclectique</a>
   <a href="#encoder" data-v="encoder">Encoder une carte</a>
+  <a href="#ameliorations" data-v="ameliorations">Améliorations</a>
   <a href="#historique" data-v="historique">Historique</a>
   <a href="#reglages" data-v="reglages">Réglages</a>
 </div></nav>
@@ -123,6 +130,7 @@ button.sm{padding:4px 10px;font-size:13px}
   <section id="v-login" hidden></section>
   <section id="v-eclectique" hidden></section>
   <section id="v-encoder" hidden></section>
+  <section id="v-ameliorations" hidden></section>
   <section id="v-historique" hidden></section>
   <section id="v-reglages" hidden></section>
 </div></main>
@@ -342,7 +350,31 @@ function bindReglages(){
 }
 
 /* ----- Routage ----- */
-const VIEWS={eclectique:[vEclectique],encoder:[vEncoder,bindEncoder],historique:[vHistorique,bindHistorique],reglages:[vReglages,bindReglages]};
+/* ----- Améliorations : pour chaque trou, le meilleur actuel puis les meilleurs précédents ----- */
+function improvements(){
+  const h=PAR.map(()=>[]);
+  sorted().forEach(r=>r.scores.forEach((v,i)=>{if(v==null)return;const l=h[i];if(!l.length||v<l[l.length-1].v)l.push({v,date:r.date});}));
+  return h.map(l=>l.reverse());   // le plus récent (= meilleur) d'abord
+}
+const dd=s=>fmtDate(s).slice(0,5);
+function vAmeliorations(){
+  const H=improvements();
+  if(!D.rounds.length)return `<div><h2>Historique des améliorations</h2><p class="empty">Aucune carte encodée.</p></div>`;
+  let h=`<div><h2>Historique des améliorations</h2><p class="lead">Pour chaque trou : le meilleur score actuel et sa date, puis à droite les meilleurs scores qu'il a remplacés, du plus récent au plus ancien.</p></div>
+  <div class="panel"><div class="scroll"><table><thead><tr><th>Trou</th><th>Par</th><th class="cur">Meilleur</th><th class="l">Améliorations précédentes</th></tr></thead><tbody>`;
+  const row=(a,b,lbl)=>{let t=0,p=0,n=0;for(let i=a;i<b;i++){p+=PAR[i];if(H[i].length){t+=H[i][0].v;n++;}}
+    return `<tr class="parrow"><td class="tot">${lbl}</td><td class="tot">${p}</td><td class="cur big">${n?t:'–'}</td><td class="l small">${n<b-a?(n+'/'+(b-a)+' trous joués'):''}</td></tr>`;};
+  for(let i=0;i<18;i++){
+    const l=H[i],b=l[0];
+    h+=`<tr><td class="tot">${i+1}</td><td>${PAR[i]}</td>
+    <td class="cur">${b?`<span class="imp">${sc(b.v,i)}<span class="d">${dd(b.date)}</span></span>`:'<span class="small">–</span>'}</td>
+    <td class="l"><div class="hist-cells">${l.slice(1).map(x=>`<span class="imp old">${sc(x.v,i)}<span class="d">${dd(x.date)}</span></span>`).join('')}</div></td></tr>`;
+    if(i===8)h+=row(0,9,'Aller');
+  }
+  h+=row(9,18,'Retour')+row(0,18,'Total');
+  return h+`</tbody></table></div>${LEGEND}</div>`;
+}
+const VIEWS={eclectique:[vEclectique],ameliorations:[vAmeliorations],encoder:[vEncoder,bindEncoder],historique:[vHistorique,bindHistorique],reglages:[vReglages,bindReglages]};
 const cur=()=>!S?'login':(VIEWS[location.hash.slice(1)]?location.hash.slice(1):'eclectique');
 function hdr(){
   const n=D.rounds.length;
